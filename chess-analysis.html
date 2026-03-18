@@ -1,0 +1,1075 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chess Analysis - Stockfish NNUE</title>
+  <link rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.css">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #1a1a2e;
+      color: #e0e0e0;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      min-height: 100vh;
+    }
+
+    header {
+      background: #16213e;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      border-bottom: 2px solid #0f3460;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.5);
+    }
+    header h1 {
+      font-size: 1.3rem;
+      color: #e0a82e;
+      letter-spacing: 1px;
+    }
+    .engine-badge {
+      background: #0f3460;
+      color: #4ecca3;
+      font-size: 0.72rem;
+      padding: 3px 10px;
+      border-radius: 12px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+    }
+    .status-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #555;
+      transition: background 0.3s;
+    }
+    .status-dot.ready { background: #4ecca3; box-shadow: 0 0 6px #4ecca3; }
+    .status-dot.thinking { background: #e0a82e; box-shadow: 0 0 6px #e0a82e;
+      animation: pulse 1s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+    .main-layout {
+      display: grid;
+      grid-template-columns: 44px auto 320px;
+      grid-template-rows: auto;
+      gap: 0;
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 16px;
+      gap: 12px;
+    }
+
+    /* Evaluation Bar */
+    .eval-bar-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding-top: 4px;
+    }
+    .eval-score {
+      font-size: 0.75rem;
+      color: #4ecca3;
+      font-weight: 700;
+      margin-bottom: 4px;
+      min-height: 18px;
+      text-align: center;
+    }
+    .eval-bar {
+      width: 24px;
+      height: 480px;
+      border-radius: 4px;
+      overflow: hidden;
+      background: #333;
+      position: relative;
+      border: 1px solid #444;
+    }
+    .eval-bar-white {
+      position: absolute;
+      bottom: 0;
+      width: 100%;
+      background: #f0d9b5;
+      transition: height 0.5s cubic-bezier(0.4,0,0.2,1);
+    }
+    .eval-bar-black {
+      position: absolute;
+      top: 0;
+      width: 100%;
+      background: #2c2c2c;
+    }
+
+    /* Board Area */
+    .board-area {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .player-info {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: #16213e;
+      border-radius: 6px;
+      font-size: 0.85rem;
+    }
+    .player-avatar {
+      width: 28px; height: 28px;
+      border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1rem;
+    }
+    .player-name { font-weight: 600; }
+    .player-color-w { background: #f0d9b5; }
+    .player-color-b { background: #2c2c2c; border: 1px solid #555; }
+
+    #board-wrapper {
+      position: relative;
+      width: 480px;
+    }
+    #board { width: 480px; }
+
+    .board-controls {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      background: #16213e;
+      padding: 8px;
+      border-radius: 6px;
+    }
+    .btn {
+      background: #0f3460;
+      border: 1px solid #1a4a7a;
+      color: #e0e0e0;
+      padding: 6px 14px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.82rem;
+      transition: background 0.2s, transform 0.1s;
+      display: flex; align-items: center; gap: 5px;
+    }
+    .btn:hover { background: #1a5580; }
+    .btn:active { transform: scale(0.97); }
+    .btn.primary { background: #e0a82e; color: #1a1a2e; border-color: #e0a82e; font-weight: 700; }
+    .btn.primary:hover { background: #f0b83e; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .flip-btn { margin-left: auto; }
+
+    /* Right Panel */
+    .right-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .panel-card {
+      background: #16213e;
+      border: 1px solid #0f3460;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .panel-title {
+      background: #0f3460;
+      padding: 8px 14px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: #4ecca3;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Analysis Lines */
+    .analysis-lines {
+      padding: 6px;
+    }
+    .analysis-line {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+      padding: 6px 8px;
+      border-radius: 5px;
+      margin-bottom: 3px;
+      cursor: pointer;
+      transition: background 0.15s;
+      border: 1px solid transparent;
+    }
+    .analysis-line:hover { background: #0f3460; border-color: #1a4a7a; }
+    .line-eval {
+      min-width: 52px;
+      font-weight: 700;
+      font-size: 0.88rem;
+      text-align: right;
+    }
+    .line-eval.positive { color: #4ecca3; }
+    .line-eval.negative { color: #e07070; }
+    .line-eval.neutral { color: #aaa; }
+    .line-moves {
+      font-size: 0.78rem;
+      color: #bbb;
+      line-height: 1.5;
+      word-break: break-word;
+    }
+    .line-best-move {
+      color: #e0e0e0;
+      font-weight: 600;
+    }
+    .depth-info {
+      font-size: 0.7rem;
+      color: #666;
+      padding: 4px 8px;
+      text-align: right;
+    }
+
+    /* Move Classification Badge */
+    .move-badge {
+      display: inline-block;
+      font-size: 0.7rem;
+      padding: 2px 7px;
+      border-radius: 10px;
+      font-weight: 700;
+      vertical-align: middle;
+      margin-left: 4px;
+    }
+    .badge-best { background: #1a5540; color: #4ecca3; }
+    .badge-excellent { background: #1a5540; color: #6eddaa; }
+    .badge-good { background: #1a4020; color: #88cc88; }
+    .badge-inaccuracy { background: #554020; color: #ddaa44; }
+    .badge-mistake { background: #552020; color: #dd7744; }
+    .badge-blunder { background: #440000; color: #ff5555; }
+
+    /* Move List */
+    .move-list {
+      padding: 6px;
+      max-height: 200px;
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: #0f3460 transparent;
+    }
+    .move-list::-webkit-scrollbar { width: 4px; }
+    .move-list::-webkit-scrollbar-thumb { background: #0f3460; border-radius: 2px; }
+    .move-pair {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-bottom: 2px;
+    }
+    .move-number {
+      min-width: 28px;
+      color: #666;
+      font-size: 0.78rem;
+      text-align: right;
+    }
+    .move-item {
+      padding: 3px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.82rem;
+      transition: background 0.15s;
+      flex: 1;
+      position: relative;
+    }
+    .move-item:hover { background: #0f3460; }
+    .move-item.active {
+      background: #e0a82e;
+      color: #1a1a2e;
+      font-weight: 700;
+    }
+    .move-item .move-annotation {
+      position: absolute;
+      right: 4px;
+      top: 50%;
+      transform: translateY(-50%);
+      font-size: 0.75rem;
+    }
+
+    /* PGN Input */
+    .pgn-section {
+      padding: 10px;
+    }
+    .pgn-input {
+      width: 100%;
+      background: #0d1b2a;
+      border: 1px solid #0f3460;
+      color: #e0e0e0;
+      padding: 8px;
+      border-radius: 4px;
+      font-size: 0.78rem;
+      font-family: monospace;
+      resize: vertical;
+      min-height: 70px;
+      max-height: 140px;
+    }
+    .pgn-input:focus { outline: none; border-color: #4ecca3; }
+    .pgn-row { display: flex; gap: 6px; margin-top: 6px; }
+    .fen-input {
+      width: 100%;
+      background: #0d1b2a;
+      border: 1px solid #0f3460;
+      color: #e0e0e0;
+      padding: 7px 8px;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-family: monospace;
+      margin-bottom: 6px;
+    }
+    .fen-input:focus { outline: none; border-color: #4ecca3; }
+
+    /* Position Explanation */
+    .explanation-box {
+      padding: 10px;
+      font-size: 0.8rem;
+      line-height: 1.7;
+      color: #ccc;
+      min-height: 60px;
+    }
+    .explanation-box .highlight { color: #4ecca3; font-weight: 600; }
+    .explanation-box .move-ref {
+      background: #0f3460;
+      padding: 1px 6px;
+      border-radius: 3px;
+      font-family: monospace;
+      color: #e0e0e0;
+      font-size: 0.78rem;
+    }
+
+    /* Threat / Tactic Indicators */
+    .tactic-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      padding: 6px 10px;
+      padding-top: 0;
+    }
+    .tactic-chip {
+      background: #0f3460;
+      color: #aaa;
+      font-size: 0.7rem;
+      padding: 3px 9px;
+      border-radius: 12px;
+      border: 1px solid #1a4a7a;
+    }
+    .tactic-chip.active { background: #1a4a50; color: #4ecca3; border-color: #4ecca3; }
+
+    /* Bottom bar */
+    .bottom-info {
+      grid-column: 1 / -1;
+      background: #16213e;
+      border: 1px solid #0f3460;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 0.72rem;
+      color: #666;
+      display: flex;
+      gap: 16px;
+      align-items: center;
+    }
+    .bottom-info span { color: #888; }
+    .bottom-info strong { color: #4ecca3; }
+
+    /* Responsive */
+    @media (max-width: 900px) {
+      .main-layout {
+        grid-template-columns: 44px auto;
+      }
+      .right-panel { grid-column: 1 / -1; }
+      #board, #board-wrapper { width: 100%; max-width: 480px; }
+    }
+    @media (max-width: 600px) {
+      .main-layout { grid-template-columns: 1fr; padding: 8px; }
+      .eval-bar-container { display: none; }
+    }
+
+    /* Highlight squares */
+    .highlight-last-move { background: rgba(224, 168, 46, 0.4) !important; }
+    .highlight-best-move { background: rgba(78, 204, 163, 0.4) !important; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="status-dot" id="engineStatus"></div>
+  <h1>♟ Chess Analysis</h1>
+  <span class="engine-badge">Stockfish NNUE</span>
+  <span id="engineStatusText" style="font-size:0.75rem;color:#666;margin-left:auto">Loading engine...</span>
+</header>
+
+<div class="main-layout">
+  <!-- Eval Bar -->
+  <div class="eval-bar-container">
+    <div class="eval-score" id="evalScore">0.0</div>
+    <div class="eval-bar">
+      <div class="eval-bar-black" id="evalBarBlack" style="height:50%"></div>
+      <div class="eval-bar-white" id="evalBarWhite" style="height:50%"></div>
+    </div>
+  </div>
+
+  <!-- Board Area -->
+  <div class="board-area">
+    <div class="player-info">
+      <div class="player-avatar player-color-b">♟</div>
+      <div>
+        <div class="player-name" id="blackName">Black</div>
+      </div>
+      <div id="blackMoveQuality" style="margin-left:auto"></div>
+    </div>
+
+    <div id="board-wrapper">
+      <div id="board"></div>
+    </div>
+
+    <div class="player-info">
+      <div class="player-avatar player-color-w">♙</div>
+      <div>
+        <div class="player-name" id="whiteName">White</div>
+      </div>
+      <div id="whiteMoveQuality" style="margin-left:auto"></div>
+    </div>
+
+    <div class="board-controls">
+      <button class="btn" id="btnFirst" onclick="goToMove(0)" title="First">⏮</button>
+      <button class="btn" id="btnPrev" onclick="goToMove(currentMoveIndex - 1)" title="Previous">◀</button>
+      <button class="btn" id="btnNext" onclick="goToMove(currentMoveIndex + 1)" title="Next">▶</button>
+      <button class="btn" id="btnLast" onclick="goToMove(gameMoves.length)" title="Last">⏭</button>
+      <button class="btn" id="btnAnalyze" onclick="analyzeCurrentPosition()">🔍 Analyze</button>
+      <button class="btn flip-btn" onclick="flipBoard()">⇅ Flip</button>
+    </div>
+  </div>
+
+  <!-- Right Panel -->
+  <div class="right-panel">
+
+    <!-- Engine Analysis -->
+    <div class="panel-card">
+      <div class="panel-title">🧠 Engine Analysis</div>
+      <div class="analysis-lines" id="analysisLines">
+        <div style="color:#666;font-size:0.8rem;padding:8px">Waiting for engine...</div>
+      </div>
+      <div class="depth-info" id="depthInfo">Depth: —</div>
+    </div>
+
+    <!-- Position Explanation -->
+    <div class="panel-card">
+      <div class="panel-title">💡 Position Explanation</div>
+      <div class="explanation-box" id="explanationBox">
+        Load a game or make a move to see position analysis.
+      </div>
+      <div class="tactic-chips" id="tacticChips"></div>
+    </div>
+
+    <!-- Move List -->
+    <div class="panel-card">
+      <div class="panel-title">📋 Moves</div>
+      <div class="move-list" id="moveList"></div>
+    </div>
+
+    <!-- PGN Input -->
+    <div class="panel-card">
+      <div class="panel-title">📥 Import Position</div>
+      <div class="pgn-section">
+        <div style="font-size:0.72rem;color:#888;margin-bottom:4px">FEN Position:</div>
+        <input type="text" class="fen-input" id="fenInput"
+          placeholder="Paste FEN (e.g. rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1)"
+          value="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1">
+        <div style="font-size:0.72rem;color:#888;margin-bottom:4px">PGN Game:</div>
+        <textarea class="pgn-input" id="pgnInput"
+          placeholder="Paste PGN game notation here...&#10;&#10;Example:&#10;1. e4 e5 2. Nf3 Nc6 3. Bb5"></textarea>
+        <div class="pgn-row">
+          <button class="btn primary" onclick="loadPGN()" style="flex:1">Load PGN</button>
+          <button class="btn" onclick="loadFEN()" style="flex:1">Load FEN</button>
+          <button class="btn" onclick="resetBoard()">Reset</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Bottom Info Bar -->
+  <div class="bottom-info">
+    <span>FEN: <strong id="currentFen" style="font-family:monospace;font-size:0.7rem">—</strong></span>
+    <span style="margin-left:auto">Turn: <strong id="turnIndicator">White</strong></span>
+    <span>Move: <strong id="moveCounter">0</strong></span>
+  </div>
+</div>
+
+<!-- Chess.js -->
+<script src="https://cdn.jsdelivr.net/npm/chess.js@0.10.3/chess.min.js"></script>
+<!-- Chessboard.js -->
+<script src="https://cdn.jsdelivr.net/npm/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.js"></script>
+<!-- jQuery (required by chessboard.js) -->
+<script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
+
+<script>
+// ============================================================
+// Stockfish NNUE Engine (Web Worker)
+// ============================================================
+let engine = null;
+let engineReady = false;
+let engineAnalyzing = false;
+let currentAnalysisLines = {};
+let analysisDepth = 0;
+let analysisCallback = null;
+
+// Use stockfish.js via CDN - supports NNUE where available
+const STOCKFISH_URLS = [
+  'https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js'
+];
+
+function initEngine(urlIndex = 0) {
+  if (urlIndex >= STOCKFISH_URLS.length) {
+    document.getElementById('engineStatusText').textContent = 'Engine failed to load';
+    return;
+  }
+
+  try {
+    // Try to create a Blob-based worker to avoid CORS issues
+    const workerCode = `
+      importScripts('${STOCKFISH_URLS[urlIndex]}');
+      var sf = STOCKFISH();
+      sf.addMessageListener(function(msg) { postMessage(msg); });
+      onmessage = function(e) { sf.postMessage(e.data); };
+    `;
+    const blob = new Blob([workerCode], { type: 'application/javascript' });
+    const url = URL.createObjectURL(blob);
+    engine = new Worker(url);
+
+    engine.onerror = () => {
+      console.warn('Engine worker error, trying next URL');
+      engine = null;
+      initEngine(urlIndex + 1);
+    };
+
+    engine.onmessage = handleEngineMessage;
+    engine.postMessage('uci');
+  } catch (e) {
+    console.warn('Worker creation failed:', e);
+    // Fallback: try direct worker
+    try {
+      engine = new Worker(STOCKFISH_URLS[urlIndex]);
+      engine.onerror = () => initEngine(urlIndex + 1);
+      engine.onmessage = handleEngineMessage;
+      engine.postMessage('uci');
+    } catch (e2) {
+      initEngine(urlIndex + 1);
+    }
+  }
+}
+
+function handleEngineMessage(event) {
+  const msg = typeof event === 'string' ? event : event.data;
+  if (!msg) return;
+
+  if (msg === 'uciok') {
+    engine.postMessage('setoption name MultiPV value 3');
+    engine.postMessage('setoption name Threads value 1');
+    engine.postMessage('isready');
+    return;
+  }
+
+  if (msg === 'readyok') {
+    engineReady = true;
+    document.getElementById('engineStatus').className = 'status-dot ready';
+    document.getElementById('engineStatusText').textContent = 'Stockfish ready';
+    analyzeCurrentPosition();
+    return;
+  }
+
+  // Parse info lines
+  if (msg.startsWith('info') && msg.includes('score')) {
+    parseInfoLine(msg);
+    return;
+  }
+
+  if (msg.startsWith('bestmove')) {
+    engineAnalyzing = false;
+    document.getElementById('engineStatus').className = 'status-dot ready';
+    renderAnalysisLines();
+    if (analysisCallback) { analysisCallback(); analysisCallback = null; }
+    return;
+  }
+}
+
+function parseInfoLine(msg) {
+  const multipvMatch = msg.match(/multipv (\d+)/);
+  const depthMatch = msg.match(/depth (\d+)/);
+  const scoreMatch = msg.match(/score (cp|mate) (-?\d+)/);
+  const pvMatch = msg.match(/ pv (.+)/);
+
+  if (!scoreMatch || !pvMatch) return;
+
+  const pv = multipvMatch ? parseInt(multipvMatch[1]) : 1;
+  const depth = depthMatch ? parseInt(depthMatch[1]) : 0;
+  const scoreType = scoreMatch[1];
+  const scoreVal = parseInt(scoreMatch[2]);
+
+  if (depth > analysisDepth) analysisDepth = depth;
+
+  const moves = pvMatch[1].trim().split(' ');
+  const isBlackTurn = game.turn() === 'b';
+  let evalStr;
+  let evalNum;
+
+  if (scoreType === 'cp') {
+    // Always from white's perspective
+    evalNum = isBlackTurn ? -scoreVal / 100 : scoreVal / 100;
+    evalStr = (evalNum > 0 ? '+' : '') + evalNum.toFixed(2);
+  } else {
+    const mateIn = isBlackTurn ? -scoreVal : scoreVal;
+    evalNum = mateIn > 0 ? 999 : -999;
+    evalStr = mateIn > 0 ? `M${mateIn}` : `M${mateIn}`;
+  }
+
+  currentAnalysisLines[pv] = {
+    eval: evalStr,
+    evalNum,
+    moves,
+    depth,
+    scoreType,
+    scoreVal
+  };
+
+  if (pv === 1) {
+    updateEvalBar(evalNum);
+    document.getElementById('depthInfo').textContent = `Depth: ${depth}`;
+  }
+
+  // Live update every few depths
+  if (depth >= 12 && depth % 4 === 0) renderAnalysisLines();
+}
+
+function sendToEngine(cmd) {
+  if (engine) engine.postMessage(cmd);
+}
+
+function analyzeCurrentPosition() {
+  if (!engineReady) return;
+  if (engineAnalyzing) sendToEngine('stop');
+
+  currentAnalysisLines = {};
+  analysisDepth = 0;
+  engineAnalyzing = true;
+  document.getElementById('engineStatus').className = 'status-dot thinking';
+  document.getElementById('analysisLines').innerHTML =
+    '<div style="color:#666;font-size:0.8rem;padding:8px">Analyzing...</div>';
+
+  const fen = game.fen();
+  sendToEngine('stop');
+  sendToEngine(`position fen ${fen}`);
+  sendToEngine('go depth 20 multipv 3');
+
+  updatePositionExplanation();
+}
+
+// ============================================================
+// Chess Game Logic
+// ============================================================
+let game = new Chess();
+let board = null;
+let gameMoves = []; // list of {san, fen, from, to, annotation}
+let currentMoveIndex = 0;
+let boardFlipped = false;
+
+function initBoard() {
+  const config = {
+    draggable: true,
+    position: 'start',
+    onDragStart,
+    onDrop,
+    onSnapEnd,
+    pieceTheme: 'https://cdn.jsdelivr.net/npm/@chrisoakman/chessboardjs@1.0.0/img/chesspieces/wikipedia/{piece}.png'
+  };
+  board = Chessboard('board', config);
+  updateStatus();
+}
+
+function onDragStart(source, piece) {
+  if (game.game_over()) return false;
+  if ((game.turn() === 'w' && piece.search(/^b/) !== -1) ||
+      (game.turn() === 'b' && piece.search(/^w/) !== -1)) return false;
+  return true;
+}
+
+function onDrop(source, target) {
+  // Try promotion automatically to queen
+  const move = game.move({ from: source, to: target, promotion: 'q' });
+  if (!move) return 'snapback';
+
+  // Trim future moves if we branched
+  gameMoves = gameMoves.slice(0, currentMoveIndex);
+  gameMoves.push({ san: move.san, fen: game.fen(), from: source, to: target });
+  currentMoveIndex = gameMoves.length;
+
+  highlightLastMove(source, target);
+  updateStatus();
+  renderMoveList();
+  analyzeCurrentPosition();
+}
+
+function onSnapEnd() {
+  board.position(game.fen());
+}
+
+function goToMove(index) {
+  index = Math.max(0, Math.min(gameMoves.length, index));
+  currentMoveIndex = index;
+
+  if (index === 0) {
+    game.reset();
+    // If we loaded from FEN, reset to that FEN
+    if (startFen && startFen !== 'start') {
+      game.load(startFen);
+    }
+  } else {
+    game.load(gameMoves[index - 1].fen);
+  }
+
+  board.position(game.fen(), false);
+
+  if (index > 0) {
+    const mv = gameMoves[index - 1];
+    highlightLastMove(mv.from, mv.to);
+  } else {
+    clearHighlights();
+  }
+
+  renderMoveList();
+  updateStatus();
+  analyzeCurrentPosition();
+}
+
+function flipBoard() {
+  boardFlipped = !boardFlipped;
+  board.flip();
+}
+
+let startFen = null;
+
+function loadPGN() {
+  const pgn = document.getElementById('pgnInput').value.trim();
+  if (!pgn) return;
+
+  const tempGame = new Chess();
+  if (!tempGame.load_pgn(pgn, { sloppy: true })) {
+    alert('Invalid PGN. Please check the format.');
+    return;
+  }
+
+  // Extract header names
+  const headers = tempGame.header();
+  document.getElementById('whiteName').textContent =
+    (headers.White && headers.White !== '?') ? headers.White : 'White';
+  document.getElementById('blackName').textContent =
+    (headers.Black && headers.Black !== '?') ? headers.Black : 'Black';
+
+  // Rebuild move list with FENs
+  const moves = tempGame.history({ verbose: true });
+  game = new Chess();
+
+  // Check for SetUp/FEN header
+  if (headers.FEN) {
+    game.load(headers.FEN);
+    startFen = headers.FEN;
+  } else {
+    startFen = null;
+  }
+
+  gameMoves = [];
+  for (const mv of moves) {
+    game.move(mv.san);
+    gameMoves.push({ san: mv.san, fen: game.fen(), from: mv.from, to: mv.to });
+  }
+
+  currentMoveIndex = 0;
+  goToMove(0);
+  renderMoveList();
+}
+
+function loadFEN() {
+  const fen = document.getElementById('fenInput').value.trim();
+  if (!fen) return;
+
+  const tempGame = new Chess();
+  if (!tempGame.load(fen)) {
+    alert('Invalid FEN string.');
+    return;
+  }
+
+  game = new Chess();
+  game.load(fen);
+  startFen = fen;
+  gameMoves = [];
+  currentMoveIndex = 0;
+
+  board.position(fen, false);
+  clearHighlights();
+  updateStatus();
+  renderMoveList();
+  analyzeCurrentPosition();
+}
+
+function resetBoard() {
+  game = new Chess();
+  startFen = null;
+  gameMoves = [];
+  currentMoveIndex = 0;
+  board.start();
+  clearHighlights();
+  document.getElementById('whiteName').textContent = 'White';
+  document.getElementById('blackName').textContent = 'Black';
+  renderMoveList();
+  updateStatus();
+  analyzeCurrentPosition();
+}
+
+// ============================================================
+// UI Updates
+// ============================================================
+function updateStatus() {
+  const fen = game.fen();
+  document.getElementById('currentFen').textContent =
+    fen.length > 60 ? fen.substring(0, 57) + '...' : fen;
+  document.getElementById('turnIndicator').textContent =
+    game.turn() === 'w' ? 'White' : 'Black';
+  document.getElementById('moveCounter').textContent = currentMoveIndex;
+
+  // Undo/redo buttons
+  document.getElementById('btnPrev').disabled = currentMoveIndex <= 0;
+  document.getElementById('btnNext').disabled = currentMoveIndex >= gameMoves.length;
+  document.getElementById('btnFirst').disabled = currentMoveIndex <= 0;
+  document.getElementById('btnLast').disabled = currentMoveIndex >= gameMoves.length;
+}
+
+function updateEvalBar(evalNum) {
+  const clamped = Math.max(-10, Math.min(10, evalNum));
+  // White percentage: 50% at 0, 90% at +5, 10% at -5
+  const whitePct = 50 + (clamped / 10) * 40;
+  const blackPct = 100 - whitePct;
+
+  document.getElementById('evalBarWhite').style.height = whitePct + '%';
+  document.getElementById('evalBarBlack').style.height = blackPct + '%';
+
+  const scoreEl = document.getElementById('evalScore');
+  if (Math.abs(evalNum) >= 999) {
+    scoreEl.textContent = evalNum > 0 ? 'M' : '-M';
+    scoreEl.style.color = evalNum > 0 ? '#4ecca3' : '#e07070';
+  } else {
+    scoreEl.textContent = (evalNum >= 0 ? '+' : '') + evalNum.toFixed(1);
+    scoreEl.style.color = evalNum >= 0.5 ? '#4ecca3' : evalNum <= -0.5 ? '#e07070' : '#aaa';
+  }
+}
+
+function renderAnalysisLines() {
+  const container = document.getElementById('analysisLines');
+  const keys = Object.keys(currentAnalysisLines).sort((a, b) => parseInt(a) - parseInt(b));
+
+  if (keys.length === 0) {
+    container.innerHTML = '<div style="color:#666;font-size:0.8rem;padding:8px">No analysis yet</div>';
+    return;
+  }
+
+  let html = '';
+  keys.forEach(pv => {
+    const line = currentAnalysisLines[pv];
+    const evalClass = line.evalNum >= 0.3 ? 'positive' : line.evalNum <= -0.3 ? 'negative' : 'neutral';
+    const bestMove = line.moves[0];
+    const restMoves = line.moves.slice(1, 6).join(' ');
+
+    // Convert UCI moves to SAN for display
+    const sanMoves = uciMovesToSan(line.moves.slice(0, 7));
+
+    html += `<div class="analysis-line" onclick="highlightBestMove('${bestMove}')">
+      <div class="line-eval ${evalClass}">${line.eval}</div>
+      <div class="line-moves">
+        <span class="line-best-move">${sanMoves[0] || bestMove}</span>
+        ${sanMoves.slice(1).join(' ')}
+      </div>
+    </div>`;
+  });
+
+  container.innerHTML = html;
+  document.getElementById('depthInfo').textContent = `Depth: ${analysisDepth}`;
+}
+
+function uciMovesToSan(uciMoves) {
+  const tempGame = new Chess(game.fen());
+  const sanList = [];
+  for (const uci of uciMoves) {
+    const from = uci.substring(0, 2);
+    const to = uci.substring(2, 4);
+    const promo = uci.length > 4 ? uci[4] : undefined;
+    try {
+      const move = tempGame.move({ from, to, promotion: promo || 'q' });
+      if (!move) break;
+      // Add move number prefix for clarity
+      const moveNum = Math.ceil(tempGame.history().length / 2);
+      const isWhite = tempGame.turn() === 'b'; // After move, turn flipped
+      const prefix = isWhite ? `${moveNum}.` : (sanList.length === 0 ? `${moveNum}...` : '');
+      sanList.push((prefix ? prefix + ' ' : '') + move.san);
+    } catch (e) { break; }
+  }
+  return sanList;
+}
+
+function highlightBestMove(uci) {
+  const from = uci.substring(0, 2);
+  const to = uci.substring(2, 4);
+  clearHighlights();
+  $(`[data-square="${from}"]`).addClass('highlight-best-move');
+  $(`[data-square="${to}"]`).addClass('highlight-best-move');
+}
+
+function highlightLastMove(from, to) {
+  clearHighlights();
+  $(`[data-square="${from}"]`).addClass('highlight-last-move');
+  $(`[data-square="${to}"]`).addClass('highlight-last-move');
+}
+
+function clearHighlights() {
+  $('.highlight-last-move, .highlight-best-move').removeClass(
+    'highlight-last-move highlight-best-move');
+}
+
+function renderMoveList() {
+  const container = document.getElementById('moveList');
+  if (gameMoves.length === 0) {
+    container.innerHTML = '<div style="color:#555;font-size:0.78rem;padding:8px">No moves yet</div>';
+    return;
+  }
+
+  let html = '';
+  for (let i = 0; i < gameMoves.length; i += 2) {
+    const moveNum = Math.floor(i / 2) + 1;
+    const whiteMove = gameMoves[i];
+    const blackMove = gameMoves[i + 1];
+    const wActive = (i + 1 === currentMoveIndex) ? 'active' : '';
+    const bActive = (i + 2 === currentMoveIndex) ? 'active' : '';
+
+    html += `<div class="move-pair">
+      <span class="move-number">${moveNum}.</span>
+      <span class="move-item ${wActive}" onclick="goToMove(${i + 1})">${whiteMove.san}
+        ${whiteMove.annotation ? `<span class="move-annotation">${whiteMove.annotation}</span>` : ''}
+      </span>
+      ${blackMove ? `<span class="move-item ${bActive}" onclick="goToMove(${i + 2})">${blackMove.san}
+        ${blackMove.annotation ? `<span class="move-annotation">${blackMove.annotation}</span>` : ''}
+      </span>` : ''}
+    </div>`;
+  }
+
+  container.innerHTML = html;
+
+  // Scroll active move into view
+  const active = container.querySelector('.active');
+  if (active) active.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+// ============================================================
+// Position Explanation (heuristic-based, no API needed)
+// ============================================================
+function updatePositionExplanation() {
+  const explanationEl = document.getElementById('explanationBox');
+  const chipsEl = document.getElementById('tacticChips');
+
+  if (game.game_over()) {
+    if (game.in_checkmate()) {
+      const winner = game.turn() === 'b' ? 'White' : 'Black';
+      explanationEl.innerHTML = `<span class="highlight">Checkmate!</span> ${winner} wins the game.`;
+    } else if (game.in_draw()) {
+      explanationEl.innerHTML = `<span class="highlight">Draw</span> — ${
+        game.in_stalemate() ? 'Stalemate' :
+        game.in_threefold_repetition() ? 'Threefold repetition' :
+        game.insufficient_material() ? 'Insufficient material' : 'Draw'}`;
+    }
+    chipsEl.innerHTML = '';
+    return;
+  }
+
+  const turn = game.turn() === 'w' ? 'White' : 'Black';
+  const inCheck = game.in_check();
+  const moveNum = currentMoveIndex;
+  const phase = moveNum < 10 ? 'Opening' : moveNum < 30 ? 'Middlegame' : 'Endgame';
+
+  // Count material
+  const fen = game.fen().split(' ')[0];
+  const pieces = {
+    wP: (fen.match(/P/g)||[]).length, wN: (fen.match(/N/g)||[]).length,
+    wB: (fen.match(/B/g)||[]).length, wR: (fen.match(/R/g)||[]).length,
+    wQ: (fen.match(/Q/g)||[]).length,
+    bP: (fen.match(/p/g)||[]).length, bN: (fen.match(/n/g)||[]).length,
+    bB: (fen.match(/b/g)||[]).length, bR: (fen.match(/r/g)||[]).length,
+    bQ: (fen.match(/q/g)||[]).length
+  };
+
+  const wMat = pieces.wP + pieces.wN*3 + pieces.wB*3 + pieces.wR*5 + pieces.wQ*9;
+  const bMat = pieces.bP + pieces.bN*3 + pieces.bB*3 + pieces.bR*5 + pieces.bQ*9;
+  const matDiff = wMat - bMat;
+
+  const legalMoves = game.moves({ verbose: true });
+  const mobility = legalMoves.length;
+
+  let text = `<span class="highlight">${phase}</span> — ${turn} to move. `;
+
+  if (inCheck) text += `⚠️ <span class="highlight">${turn} is in check!</span> `;
+
+  if (matDiff > 0) text += `White has a <span class="highlight">+${matDiff}</span> material advantage. `;
+  else if (matDiff < 0) text += `Black has a <span class="highlight">+${Math.abs(matDiff)}</span> material advantage. `;
+  else text += `Material is <span class="highlight">equal</span>. `;
+
+  text += `${turn} has <span class="highlight">${mobility}</span> legal moves available. `;
+
+  // Check for captures available
+  const captures = legalMoves.filter(m => m.flags.includes('c') || m.flags.includes('e'));
+  if (captures.length > 0) {
+    text += `There ${captures.length === 1 ? 'is' : 'are'} <span class="highlight">${captures.length}</span> capture${captures.length > 1 ? 's' : ''} available. `;
+  }
+
+  // Checks available
+  const checkMoves = legalMoves.filter(m => m.san.includes('+'));
+  if (checkMoves.length > 0) {
+    text += `<span class="highlight">${checkMoves.length}</span> move${checkMoves.length > 1 ? 's' : ''} give${checkMoves.length === 1 ? 's' : ''} check. `;
+  }
+
+  explanationEl.innerHTML = text;
+
+  // Tactic chips
+  const tactics = [];
+  if (inCheck) tactics.push({ label: '⚠️ Check', active: true });
+  if (captures.length > 0) tactics.push({ label: `⚔️ Captures (${captures.length})`, active: true });
+  if (checkMoves.length > 0) tactics.push({ label: `♟ Checks (${checkMoves.length})`, active: true });
+  if (mobility < 8) tactics.push({ label: '🔒 Restricted', active: true });
+  tactics.push({ label: phase, active: false });
+
+  chipsEl.innerHTML = tactics.map(t =>
+    `<span class="tactic-chip ${t.active ? 'active' : ''}">${t.label}</span>`
+  ).join('');
+}
+
+// ============================================================
+// Keyboard Navigation
+// ============================================================
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowLeft') goToMove(currentMoveIndex - 1);
+  if (e.key === 'ArrowRight') goToMove(currentMoveIndex + 1);
+  if (e.key === 'ArrowUp') goToMove(0);
+  if (e.key === 'ArrowDown') goToMove(gameMoves.length);
+  if (e.key === 'f' || e.key === 'F') flipBoard();
+});
+
+// ============================================================
+// Init
+// ============================================================
+$(document).ready(() => {
+  initBoard();
+  initEngine();
+
+  // Update board size on window resize
+  window.addEventListener('resize', () => board && board.resize());
+});
+</script>
+</body>
+</html>
